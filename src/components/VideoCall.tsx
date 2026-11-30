@@ -46,6 +46,8 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
   const [camOn, setCamOn] = useState(false);
   const [screenOn, setScreenOn] = useState(false);
   const [joined, setJoined] = useState(false);
+  const [networkQuality, setNetworkQuality] = useState<"good" | "low" | "very-low" | null>(null);
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [showPeople, setShowPeople] = useState(false);
   const [chatMessages, setChatMessages] = useState<{ sender: string; text: string }[]>([]);
@@ -77,7 +79,12 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
       local: p.local,
     }));
     const local = list.find((p) => p.local);
-    if (local) localSessionIdRef.current = local.session_id;
+    if (local) {
+      localSessionIdRef.current = local.session_id;
+      setMicOn(local.audio);
+      setCamOn(local.video);
+      setScreenOn(local.screen);
+    }
     setParticipants(list);
   }, []);
 
@@ -85,44 +92,28 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
     const callObj = DailyIframe.createCallObject({
       audioSource: true,
       videoSource: false,
-      // High-quality audio: use browser AEC/NS/AGC + Daily's music-mode-friendly
-      // stereo/high-bitrate Opus so voices come through crisp, not crackly.
       dailyConfig: {
         useDevicePreferenceCookies: true,
         micAudioMode: "speech",
-        audioBitrate: 64000,
-      } as any,
+      },
+      inputSettings: {
+        audio: {
+          settings: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        },
+      },
     });
 
-    // Best-in-class capture constraints for the mic (Opus + browser DSP).
-    try {
-      (callObj as any).setAudioSource?.({
-        deviceId: undefined,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        channelCount: 1,
-        sampleRate: 48000,
-        sampleSize: 16,
-      });
-    } catch {}
-
-    // Prefer high-quality Opus send settings (stereo-capable, 32kbps floor).
-    try {
-      (callObj as any).updateSendSettings?.({
-        audio: {
-          channelCount: 1,
-          maxBitrate: 64000,
-        },
-      });
-    } catch {}
     callRef.current = callObj;
 
     // Adaptive send quality — start balanced, react to network quality.
     const applySendPreset = (preset: "bandwidth-optimized" | "default-video" | "bandwidth-and-quality-balanced") => {
-      try {
-        callObj.updateSendSettings({ video: preset as any });
-      } catch {}
+      void callObj.updateSendSettings({ video: preset }).catch(() => {
+        toast.error("Could not adjust video quality for the current connection.", { id: "video-quality" });
+      });
     };
 
     callObj.on("joined-meeting", async () => {
@@ -192,12 +183,26 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
     // React to changing network conditions in real time.
     callObj.on("network-quality-change", (ev: any) => {
       const threshold = ev?.threshold; // "good" | "low" | "very-low"
+      setNetworkQuality(threshold === "good" || threshold === "low" || threshold === "very-low" ? threshold : null);
       if (threshold === "very-low") {
         applySendPreset("bandwidth-optimized");
       } else if (threshold === "low") {
         applySendPreset("bandwidth-and-quality-balanced");
       } else {
         applySendPreset("default-video");
+      }
+    });
+    callObj.on("camera-error", (ev) => {
+      setCamOn(false);
+      const errorType = ev.error?.type;
+      if (errorType === "permissions") {
+        toast.error("Camera access is blocked. Allow camera access in your browser settings, then try again.");
+      } else if (errorType === "not-found") {
+        toast.error("No camera was found. Connect a camera and try again.");
+      } else if (errorType === "cam-in-use" || errorType === "cam-mic-in-use") {
+        toast.error("Your camera is being used by another app. Close that app and try again.");
+      } else {
+        toast.error(ev.errorMsg?.errorMsg || "Could not start your camera. Check its connection and permissions.");
       }
     });
     callObj.on("error", (ev: any) => {
@@ -208,6 +213,10 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
         toast.error(`Call error: ${msg}`);
       }
       onLeave();
+    });
+    callObj.on("nonfatal-error", (ev) => {
+      const message = typeof ev.errorMsg === "string" ? ev.errorMsg : "A temporary call issue occurred.";
+      toast.error(message, { id: "call-warning" });
     });
     callObj.on("app-message", (ev: any) => {
       const d = ev?.data;
@@ -254,7 +263,11 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
       }
     });
 
-    callObj.join({ url: roomUrl, token, userName });
+    void callObj.join({ url: roomUrl, token, userName }).catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : "Could not connect to the prayer room.";
+      toast.error(message);
+      onLeave();
+    });
 
     return () => {
       const pid = participationIdRef.current;
@@ -266,8 +279,7 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
           .eq("id", pid)
           .then(() => {});
       }
-      callObj.leave().catch(() => {});
-      callObj.destroy();
+      void callObj.leave().catch(() => {}).finally(() => callObj.destroy());
     };
   }, [roomUrl, token, userName, groupId, userId]);
 
@@ -373,6 +385,21 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
     setChatInput("");
   };
 
+  const enableRemoteAudio = async () => {
+    const players = Object.values(audioRefs.current).filter(
+      (audioEl): audioEl is HTMLAudioElement => !!audioEl?.srcObject,
+    );
+    const results = await Promise.all(players.map((audioEl) => audioEl.play().then(
+      () => true,
+      () => false,
+    )));
+    if (results.every(Boolean)) {
+      setAudioPlaybackBlocked(false);
+    } else {
+      toast.error("Audio is still blocked. Check your browser's sound permissions.");
+    }
+  };
+
   // Attach video + audio tracks into per-participant slots
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
@@ -401,14 +428,10 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
           const currentId = current?.getAudioTracks()[0]?.id;
           if (currentId !== p.audioTrack.id) {
             audioEl.srcObject = new MediaStream([p.audioTrack]);
-            audioEl.play().catch(() => {
-              toast.info("Tap anywhere to enable audio", { id: "audio-unlock" });
-              const unlock = () => {
-                audioEl.play().catch(() => {});
-                document.removeEventListener("click", unlock);
-              };
-              document.addEventListener("click", unlock);
-            });
+            audioEl.play().then(
+              () => setAudioPlaybackBlocked(false),
+              () => setAudioPlaybackBlocked(true),
+            );
           }
         } else if (audioEl.srcObject) {
           audioEl.srcObject = null;
@@ -461,6 +484,12 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
             </span>
             <span className="font-mono tabular-nums text-muted-foreground">{elapsed}</span>
           </div>
+          {networkQuality && networkQuality !== "good" && joined && (
+            <p className="mt-1 text-xs text-amber-500" role="status">
+              Connection is {networkQuality === "very-low" ? "very weak" : "unstable"}.
+              {" "}Turn off your camera to help keep audio clear.
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {isModerator && (
@@ -624,6 +653,11 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
 
       {/* Controls Bar */}
       <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 px-3 py-3 sm:py-4 bg-card/80 border-t border-border">
+        {audioPlaybackBlocked && (
+          <Button variant="outline" onClick={enableRemoteAudio}>
+            Enable call audio
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="lg"
