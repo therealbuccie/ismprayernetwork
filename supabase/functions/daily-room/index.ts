@@ -77,6 +77,21 @@ serve(async (req) => {
 
     if (checkRes.ok) {
       const existingRoom = await checkRes.json();
+      const updateRes = await fetch(`https://api.daily.co/v1/rooms/${roomName}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${DAILY_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ properties: { start_video_off: false } }),
+      });
+      if (!updateRes.ok) {
+        const err = await updateRes.text();
+        return new Response(JSON.stringify({ error: `Failed to enable camera for Daily room: ${err}` }), {
+          status: 502,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
       // Create a meeting token for the participant
       const tokenRes = await fetch("https://api.daily.co/v1/meeting-tokens", {
         method: "POST",
@@ -107,7 +122,7 @@ serve(async (req) => {
           enable_chat: true,
           enable_screenshare: true,
           enable_knocking: false,
-          start_video_off: true,
+          start_video_off: false,
           start_audio_off: false,
           exp: Math.floor(Date.now() / 1000) + 3600 * 24, // 24 hours
         },

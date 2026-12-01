@@ -91,7 +91,7 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
   useEffect(() => {
     const callObj = DailyIframe.createCallObject({
       audioSource: true,
-      videoSource: false,
+      videoSource: true,
       dailyConfig: {
         useDevicePreferenceCookies: true,
         micAudioMode: "speech",
@@ -119,6 +119,7 @@ export default function VideoCall({ roomUrl, token, userName, onLeave, groupId, 
     callObj.on("joined-meeting", async () => {
       setJoined(true);
       syncParticipants(callObj);
+      callObj.setLocalVideo(true);
       applySendPreset("bandwidth-and-quality-balanced");
       if (groupId && userId) {
         joinedAtRef.current = Date.now();

@@ -59,6 +59,21 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
 
     if (checkRes.ok) {
       const existingRoom = await checkRes.json() as DailyRoomData;
+      const updateRes = await fetch(`https://api.daily.co/v1/rooms/${roomName}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ properties: { start_video_off: false } }),
+      });
+      if (!updateRes.ok) {
+        const err = await updateRes.text();
+        return new Response(JSON.stringify({ error: `Failed to enable camera for Daily room: ${err}` }), {
+          status: 502,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
       const tokenRes = await fetch("https://api.daily.co/v1/meeting-tokens", {
         method: "POST",
         headers: {
@@ -106,7 +121,7 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
           enable_chat: true,
           enable_screenshare: true,
           enable_knocking: false,
-          start_video_off: true,
+          start_video_off: false,
           start_audio_off: false,
           exp: Math.floor(Date.now() / 1000) + 3600 * 24, // 24 hours
         },

@@ -101,5 +101,5 @@ supabase secrets set DAILY_API_KEY=<new-daily-api-key> --project-ref <supabase-p
 supabase functions deploy daily-room --project-ref <supabase-project-ref> --no-verify-jwt
 ```
 
-The call starts with the camera off by design. Participants can enable it with
-the camera button after joining.
+The call requests camera access and starts with video enabled. Participants can
+turn it off with the camera button after joining.

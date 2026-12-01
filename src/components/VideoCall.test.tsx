@@ -5,6 +5,7 @@ import VideoCall from "./VideoCall";
 const mocks = vi.hoisted(() => {
   const listeners: Record<string, (event: never) => void> = {};
   const toastError = vi.fn();
+  const createCallObject = vi.fn();
   const call = {
     participants: vi.fn(() => ({})),
     on: vi.fn((event: string, listener: (event: never) => void) => {
@@ -12,15 +13,17 @@ const mocks = vi.hoisted(() => {
       return call;
     }),
     updateSendSettings: vi.fn(() => Promise.resolve({})),
+    setLocalVideo: vi.fn(),
     join: vi.fn(() => Promise.resolve()),
     leave: vi.fn(() => Promise.resolve()),
     destroy: vi.fn(() => Promise.resolve()),
   };
-  return { call, listeners, toastError };
+  createCallObject.mockReturnValue(call);
+  return { call, listeners, toastError, createCallObject };
 });
 
 vi.mock("@daily-co/daily-js", () => ({
-  default: { createCallObject: vi.fn(() => mocks.call) },
+  default: { createCallObject: mocks.createCallObject },
 }));
 
 vi.mock("sonner", () => ({
@@ -56,6 +59,21 @@ describe("VideoCall media reliability", () => {
 
     expect(mocks.toastError).toHaveBeenCalledWith(
       "Camera access is blocked. Allow camera access in your browser settings, then try again.",
+    );
+  });
+
+  it("starts with the camera enabled", () => {
+    render(
+      <VideoCall
+        roomUrl="https://example.daily.co/prayer"
+        token="test-token"
+        userName="Test"
+        onLeave={vi.fn()}
+      />,
+    );
+
+    expect(mocks.createCallObject).toHaveBeenCalledWith(
+      expect.objectContaining({ audioSource: true, videoSource: true }),
     );
   });
 
