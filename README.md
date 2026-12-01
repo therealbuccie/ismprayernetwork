@@ -89,3 +89,17 @@ cd <repository-name>
 npm i
 npm run dev
 ```
+
+### Prayer group video
+
+Group video calls use Daily.co through the Supabase `daily-room` Edge Function. The
+Daily API key must be configured as a server secret; it must never be placed in
+the frontend environment or committed to the repository:
+
+```sh
+supabase secrets set DAILY_API_KEY=<new-daily-api-key> --project-ref <supabase-project-ref>
+supabase functions deploy daily-room --project-ref <supabase-project-ref> --no-verify-jwt
+```
+
+The call starts with the camera off by design. Participants can enable it with
+the camera button after joining.

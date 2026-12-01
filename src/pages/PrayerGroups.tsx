@@ -16,6 +16,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import VideoCall from "@/components/VideoCall";
+import { createDailyRoom } from "@/lib/dailyRoom";
 
 function generateSlug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Date.now().toString(36);
@@ -129,26 +130,7 @@ const PrayerGroups = () => {
     if (!user) { toast.error("Please sign in first"); return; }
     setJoiningCall(group.id);
     try {
-      let callData: any = null;
-      try {
-        const { data, error } = await supabase.functions.invoke("daily-room", {
-          body: { group_slug: group.slug, group_name: group.name },
-        });
-        if (!error && !data?.error && data?.url) {
-          callData = data;
-        }
-      } catch {}
-
-      if (!callData) {
-        const res = await fetch("/api/daily-room", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ group_slug: group.slug, group_name: group.name }),
-        });
-        callData = await res.json();
-        if (!res.ok || callData?.error) throw new Error(callData?.error || "Failed to start call");
-      }
-
+      const callData = await createDailyRoom(group.slug, group.name);
       setCallInfo({ url: callData.url, token: callData.token, groupId: group.id, groupName: group.name, isModerator: !!callData.is_moderator });
     } catch (err: any) {
       toast.error(err.message || "Failed to start call");

@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { useState } from "react";
 import AuthGateModal from "@/components/AuthGateModal";
 import VideoCall from "@/components/VideoCall";
+import { createDailyRoom } from "@/lib/dailyRoom";
 
 const JoinGroup = () => {
   const { slug } = useParams<{ slug: string }>();
@@ -81,26 +82,7 @@ const JoinGroup = () => {
     if (!user || !group) return;
     setJoiningCall(true);
     try {
-      let callData: any = null;
-      try {
-        const { data, error } = await supabase.functions.invoke("daily-room", {
-          body: { group_slug: group.slug, group_name: group.name },
-        });
-        if (!error && !data?.error && data?.url) {
-          callData = data;
-        }
-      } catch {}
-
-      if (!callData) {
-        const res = await fetch("/api/daily-room", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ group_slug: group.slug, group_name: group.name }),
-        });
-        callData = await res.json();
-        if (!res.ok || callData?.error) throw new Error(callData?.error || "Failed to join call");
-      }
-
+      const callData = await createDailyRoom(group.slug, group.name);
       setCallInfo({ url: callData.url, token: callData.token, isModerator: !!callData.is_moderator });
     } catch (err: any) {
       toast.error(err.message || "Failed to join call");

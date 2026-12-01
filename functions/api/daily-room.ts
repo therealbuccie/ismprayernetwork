@@ -1,9 +1,11 @@
 interface Env {
-  DAILY_API_KEY?: string;
-  VITE_DAILY_CO_DOMAIN?: string;
+  DAILY_API_KEY: string;
 }
 
-const DEFAULT_DAILY_KEY = "a8dd8df7edfb72b92de4e43e699eae5c91c1a3a8509658cd95179a177e7f19b8";
+interface DailyRoomData {
+  url?: string;
+  token?: string;
+}
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -26,8 +28,14 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
   }
 
   try {
-    const apiKey = env.DAILY_API_KEY || DEFAULT_DAILY_KEY;
-    const body = await request.json().catch(() => ({})) as any;
+    if (!env.DAILY_API_KEY) {
+      return new Response(JSON.stringify({ error: "Daily API key is not configured on the server." }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const body = await request.json().catch(() => ({})) as { group_slug?: string };
     const { group_slug } = body;
 
     if (!group_slug) {
@@ -38,6 +46,7 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
     }
 
     const roomName = `prayer-${group_slug}`;
+    const apiKey = env.DAILY_API_KEY;
     const tokenProperties = {
       room_name: roomName,
       exp: Math.floor(Date.now() / 1000) + 3600 * 4, // 4 hours
@@ -49,7 +58,7 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
     });
 
     if (checkRes.ok) {
-      const existingRoom = await checkRes.json() as any;
+      const existingRoom = await checkRes.json() as DailyRoomData;
       const tokenRes = await fetch("https://api.daily.co/v1/meeting-tokens", {
         method: "POST",
         headers: {
@@ -58,7 +67,20 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
         },
         body: JSON.stringify({ properties: tokenProperties }),
       });
-      const tokenData = await tokenRes.json() as any;
+      if (!tokenRes.ok) {
+        const err = await tokenRes.text();
+        return new Response(JSON.stringify({ error: `Failed to create Daily meeting token: ${err}` }), {
+          status: 502,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const tokenData = await tokenRes.json() as DailyRoomData;
+      if (!existingRoom.url || !tokenData.token) {
+        return new Response(JSON.stringify({ error: "Daily returned incomplete meeting details." }), {
+          status: 502,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
 
       return new Response(
         JSON.stringify({
@@ -99,7 +121,7 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
       });
     }
 
-    const room = await createRes.json() as any;
+    const room = await createRes.json() as DailyRoomData;
 
     const tokenRes = await fetch("https://api.daily.co/v1/meeting-tokens", {
       method: "POST",
@@ -109,7 +131,20 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
       },
       body: JSON.stringify({ properties: tokenProperties }),
     });
-    const tokenData = await tokenRes.json() as any;
+    if (!tokenRes.ok) {
+      const err = await tokenRes.text();
+      return new Response(JSON.stringify({ error: `Failed to create Daily meeting token: ${err}` }), {
+        status: 502,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const tokenData = await tokenRes.json() as DailyRoomData;
+    if (!room.url || !tokenData.token) {
+      return new Response(JSON.stringify({ error: "Daily returned incomplete meeting details." }), {
+        status: 502,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     return new Response(
       JSON.stringify({
@@ -120,8 +155,9 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
       }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (error: any) {
-    return new Response(JSON.stringify({ error: error.message || "Internal server error" }), {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Internal server error";
+    return new Response(JSON.stringify({ error: message }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
